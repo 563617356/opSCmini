@@ -31,8 +31,6 @@ jobs:
           git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
 
       - name: Build unsigned IPA
-        env:
-          THEOS: ${{ env.HOME }}/theos
         run: |
           chmod +x build_unsigned_ipa.sh
           ./build_unsigned_ipa.sh
