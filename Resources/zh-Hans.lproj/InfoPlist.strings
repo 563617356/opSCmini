@@ -1,0 +1,3 @@
+/* Info.plist 简体中文本地化 */
+
+"NSLocalNetworkUsageDescription" = "接收 AirPlay 屏幕镜像与音频需要访问本地网络。";

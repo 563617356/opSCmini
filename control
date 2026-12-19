@@ -1,0 +1,9 @@
+Package: com.yuki1018.aircast
+Name: AirCast
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: AirPlay mirroring and audio receiver for iOS
+Maintainer: yuki1018
+Author: yuki1018
+Section: Multimedia
+Tag: role::app

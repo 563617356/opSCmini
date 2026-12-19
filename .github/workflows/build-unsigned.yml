@@ -1,0 +1,62 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '*.md'
+      - 'LICENSE'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Compile AirCast (arm64, unsigned)
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Print Xcode / SDK
+        run: |
+          xcodebuild -version
+          echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-path)"
+
+      # Theos 官方仓库含所需 makefiles；submodule 用于 ldid 等工具（签名跳过，仍完整拉取以兼容）
+      - name: Install Theos
+        run: |
+          git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+
+      - name: Build unsigned IPA
+        env:
+          THEOS: ${{ env.HOME }}/theos
+        run: |
+          chmod +x build_unsigned_ipa.sh
+          ./build_unsigned_ipa.sh
+
+      - name: Verify artifact
+        run: |
+          test -f AirCast-unsigned.ipa
+          echo "--- artifact info ---"
+          ls -lh AirCast-unsigned.ipa
+          unzip -l AirCast-unsigned.ipa | grep -E 'AirCast.app/AirCast$|LaunchScreen|Info.plist' | head -20
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirCast-unsigned-IPA
+          path: AirCast-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Job summary
+        run: |
+          echo "### ✅ 未签名 IPA 构建完成" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- Runner: \`macos-14\`" >> $GITHUB_STEP_SUMMARY
+          echo "- 产物: \`AirCast-unsigned.ipa\`（见 Artifacts）" >> $GITHUB_STEP_SUMMARY
+          echo "- Bundle ID: \`com.push.low\`" >> $GITHUB_STEP_SUMMARY
+          echo "- 签名: 无（请用 AltStore / Sideloadly / TrollStore 侧载）" >> $GITHUB_STEP_SUMMARY
