@@ -28,7 +28,9 @@ jobs:
       # Theos 官方仓库含所需 makefiles；submodule 用于 ldid 等工具（签名跳过，仍完整拉取以兼容）
       - name: Install Theos
         run: |
-          git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          "$HOME/theos/bin/update-theos" >/dev/null 2>&1 || true
+          ls "$HOME/theos/vendor/include" >/dev/null && echo "Theos vendor modules OK"
 
       - name: Build unsigned IPA
         run: |
