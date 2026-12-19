@@ -11,7 +11,7 @@ on:
 jobs:
   build:
     name: Compile AirCast (arm64, unsigned)
-    runs-on: macos-14
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
@@ -56,7 +56,7 @@ jobs:
         run: |
           echo "### ✅ 未签名 IPA 构建完成" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- Runner: \`macos-14\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Runner: \`macos-latest\`" >> $GITHUB_STEP_SUMMARY
           echo "- 产物: \`AirCast-unsigned.ipa\`（见 Artifacts）" >> $GITHUB_STEP_SUMMARY
           echo "- Bundle ID: \`com.push.low\`" >> $GITHUB_STEP_SUMMARY
           echo "- 签名: 无（请用 AltStore / Sideloadly / TrollStore 侧载）" >> $GITHUB_STEP_SUMMARY
