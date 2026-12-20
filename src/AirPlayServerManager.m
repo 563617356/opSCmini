@@ -546,7 +546,17 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
         [self _cleanupHLSPlayer];
 
         AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+        // Cap forward buffer to ~1s so the receiver does not add several extra
+        // seconds on top of the sender's HLS segment delay (the dominant part).
+        // A small buffer trades a little robustness for lower latency; never 0.
+        if (@available(iOS 10.0, *)) {
+            item.preferredForwardBufferDuration = 1.0;
+        }
         AVPlayer *player = [AVPlayer playerWithPlayerItem:item];
+        // Start as soon as a frame is ready instead of waiting to fill the buffer.
+        if (@available(iOS 10.0, *)) {
+            player.automaticallyWaitsToMinimizeStalling = NO;
+        }
         // OpminiScreen already outputs a remote HLS stream. Do not route it back out via AirPlay.
         player.allowsExternalPlayback = NO;
         player.muted = !self.audioEnabled;

@@ -47,6 +47,7 @@
     
     CGSize _videoSize;
     double _currentFPS;
+    BOOL _hlsPlaybackActive;
     
     NSLayoutConstraint *_cardWidthConstraint;
     NSLayoutConstraint *_containerMinHeightConstraint;
@@ -587,6 +588,13 @@
 }
 
 - (void)_updateHUDStats {
+    // HLS/AirPlay video is rendered by AVPlayer, not by the NALU renderer that
+    // counts frames. Showing "0 fps" there is misleading (the picture is fine),
+    // so report the playback mode instead.
+    if (_hlsPlaybackActive) {
+        _hudStatsLabel.text = NSLocalizedString(@"AirPlay 视频投放", nil);
+        return;
+    }
     if (_videoSize.width > 0 && _videoSize.height > 0) {
         _hudStatsLabel.text = [NSString stringWithFormat:@"%.0f×%.0f • %.0f fps", _videoSize.width, _videoSize.height, _currentFPS];
     } else {
@@ -698,6 +706,7 @@
 - (void)airPlayServerDidDisconnect {
     _videoSize = CGSizeZero;
     _currentFPS = 0.0;
+    _hlsPlaybackActive = NO;
     [self _updateUIForState:[AirPlayServerManager sharedManager].state];
 }
 
@@ -740,11 +749,16 @@
 
     _scrollView.hidden = YES;
     _audioOnlyView.hidden = YES;
+
+    _hlsPlaybackActive = YES;
+    [self _updateHUDStats];
 }
 
 - (void)airPlayServerDidStopHLSPlayback {
     [_hlsPlayerLayer removeFromSuperlayer];
     _hlsPlayerLayer = nil;
+    _hlsPlaybackActive = NO;
+    [self _updateHUDStats];
 }
 
 @end
