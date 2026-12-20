@@ -790,6 +790,19 @@ static void cb_on_video_rate(void *cls, const float rate) {
 
 static void cb_on_video_stop(void *cls) {
     AirPlayServerManager *mgr = (__bridge AirPlayServerManager *)cls;
+    // HLS video is rendered by a local AVPlayer pulling the HTTP stream; the
+    // RTSP "POST /stop" from iOS is session housekeeping and does NOT mean the
+    // AVPlayer has finished. OpminiScreen sends it mid-playback, which used to
+    // tear down a perfectly healthy picture a few seconds after it appeared.
+    // Only tear down when the player is genuinely gone or has failed.
+    AVPlayer *player = mgr.hlsPlayer;
+    BOOL stillRendering = (player != nil && player.currentItem != nil &&
+                           player.currentItem.status != AVPlayerItemStatusFailed);
+    if (stillRendering) {
+        NSLog(@"[AirCast] on_video_stop ignored (HLS still rendering)");
+        return;
+    }
+    NSLog(@"[AirCast] on_video_stop -> stopHLSPlayback");
     [mgr stopHLSPlayback];
 }
 
@@ -797,12 +810,13 @@ static void cb_on_video_acquire_playback_info(void *cls, playback_info_t *playba
     if (!playback_video) return;
     AirPlayServerManager *mgr = (__bridge AirPlayServerManager *)cls;
     AVPlayer *player = mgr.hlsPlayer;
-    BOOL playing = (player != nil && player.currentItem != nil &&
-                    player.currentItem.status == AVPlayerItemStatusReadyToPlay);
-    // When no real HLS content is playing, report "idle" (duration = -1).
-    // Reporting a fabricated positive duration (e.g. 1000s) makes iOS believe a
-    // video is already in progress, so it never issues POST /play with the HLS URL.
-    // The idle response is the standard UxPlay signal that invites a new /play.
+    // Once a /play has been received and an HLS player exists, keep reporting a
+    // healthy playing state. Do NOT require currentItem.status == ReadyToPlay:
+    // HLS buffers intermittently (status flips to Unknown during segment loads),
+    // and a single -1 reply makes the C layer treat the stream as finished and
+    // disconnect/reset -> the picture vanishes a few seconds after appearing.
+    // Only report idle BEFORE any /play, to invite the initial /play request.
+    BOOL playing = (player != nil && player.currentItem != nil);
     if (!playing) {
         playback_video->duration = -1.0;
         playback_video->position = -1.0;
