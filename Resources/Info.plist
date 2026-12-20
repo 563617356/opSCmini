@@ -69,6 +69,13 @@
     <array>
         <string>audio</string>
     </array>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSLocalNetworkUsageDescription</key>
     <string>AirPlay画面ミラーリングおよびオーディオの受信のためにローカルネットワークへのアクセスが必要です。</string>
     <key>NSBonjourServices</key>

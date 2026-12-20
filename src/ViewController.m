@@ -1,8 +1,10 @@
 #import "ViewController.h"
 #import "AirPlayServerManager.h"
+#import "AirCastDiag.h"
 
 @interface ViewController () <AirPlayServerManagerDelegate> {
     AVSampleBufferDisplayLayer *_displayLayer;
+    AVPlayerLayer *_hlsPlayerLayer;
     
     // Idle UI
     UIScrollView *_scrollView;
@@ -47,6 +49,11 @@
     CGSize _videoSize;
     double _currentFPS;
     
+    // Diagnostic overlay (double-tap to toggle)
+    UITextView *_diagTextView;
+    NSMutableArray<NSString *> *_diagLines;
+    BOOL _diagVisible;
+    
     NSLayoutConstraint *_cardWidthConstraint;
     NSLayoutConstraint *_containerMinHeightConstraint;
 }
@@ -63,6 +70,7 @@
     [self _setupMirroringHUD];
     [self _setupAudioOnlyUI];
     [self _setupGestures];
+    [self _setupDiagnostics];
     
     // Attach display layer and start server
     AirPlayServerManager *mgr = [AirPlayServerManager sharedManager];
@@ -79,13 +87,19 @@
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _displayLayer.frame = self.view.bounds;
+    _hlsPlayerLayer.frame = self.view.bounds;
     [CATransaction commit];
     
     _scrollView.frame = self.view.bounds;
     _audioOnlyView.frame = self.view.bounds;
-    
+
     CGFloat viewWidth = self.view.bounds.size.width;
     CGFloat viewHeight = self.view.bounds.size.height;
+
+    CGFloat diagH = MIN(viewHeight * 0.55, 420.0);
+    CGFloat diagY = self.view.safeAreaInsets.top + 60.0;
+    _diagTextView.frame = CGRectMake(16, diagY, viewWidth - 32.0, diagH);
+
     BOOL isPad = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad);
     
     // 现代 iPhone 屏幕更宽，放宽卡片宽度上限
@@ -515,6 +529,88 @@
 - (void)_setupGestures {
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(_onViewTapped:)];
     [self.view addGestureRecognizer:tap];
+
+    UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(_onDoubleTapped:)];
+    doubleTap.numberOfTapsRequired = 2;
+    [tap requireGestureRecognizerToFail:doubleTap];
+    [self.view addGestureRecognizer:doubleTap];
+
+    // Three-finger tap: layer self-test (bright test layer using the same z-order as HLS video).
+    UITapGestureRecognizer *triple = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(_onTripleTapped:)];
+    triple.numberOfTapsRequired = 1;
+    triple.numberOfTouchesRequired = 3;
+    [self.view addGestureRecognizer:triple];
+}
+
+- (void)_setupDiagnostics {
+    _diagLines = [NSMutableArray array];
+
+    _diagTextView = [[UITextView alloc] initWithFrame:CGRectZero];
+    _diagTextView.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.72];
+    _diagTextView.textColor = [UIColor colorWithRed:0.35 green:1.0 blue:0.45 alpha:1.0];
+    _diagTextView.font = [UIFont fontWithName:@"Menlo" size:11.0] ?: [UIFont systemFontOfSize:11.0];
+    _diagTextView.editable = NO;
+    _diagTextView.selectable = NO;
+    // Visible by default so diagnostics can be captured without any gesture.
+    _diagTextView.hidden = NO;
+    _diagTextView.layer.cornerRadius = 8.0;
+    _diagTextView.textContainerInset = UIEdgeInsetsMake(8, 8, 8, 8);
+    [self.view addSubview:_diagTextView];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(_onDiagNotification:)
+                                                 name:kAirCastDiagNotification
+                                               object:nil];
+
+    AirCastDiag(@"[diag] === AirCast DIAG BUILD ready ===");
+    AirCastDiag(@"[diag] start server, then cast from OpminiScreen");
+}
+
+- (void)_onDiagNotification:(NSNotification *)note {
+    NSString *line = note.userInfo[@"line"];
+    if (!line) return;
+    [_diagLines addObject:line];
+    if (_diagLines.count > 200) {
+        [_diagLines removeObjectsInRange:NSMakeRange(0, _diagLines.count - 200)];
+    }
+    _diagTextView.text = [_diagLines componentsJoinedByString:@"\n"];
+    CGPoint bottom = CGPointMake(0, _diagTextView.contentSize.height - _diagTextView.bounds.size.height);
+    if (bottom.y > 0) [_diagTextView setContentOffset:bottom animated:NO];
+}
+
+- (void)_onDoubleTapped:(UITapGestureRecognizer *)gesture {
+    _diagVisible = !_diagVisible;
+    _diagTextView.hidden = !_diagVisible;
+    if (_diagVisible) {
+        [self.view bringSubviewToFront:_diagTextView];
+    }
+}
+
+- (void)_onTripleTapped:(UITapGestureRecognizer *)gesture {
+    // Self-test: a bright layer inserted with the exact same z-order used for
+    // HLS playback. If this is visible, layering works and the problem is the
+    // playback/URL path. If not, the video layer is being covered or detached.
+    CALayer *test = [CALayer layer];
+    test.frame = CGRectInset(self.view.bounds, 40, 120);
+    test.backgroundColor = [UIColor colorWithRed:1.0 green:0.15 blue:0.15 alpha:1.0].CGColor;
+    test.borderColor = [UIColor whiteColor].CGColor;
+    test.borderWidth = 4.0;
+    test.zPosition = 1000;
+    [self.view.layer addSublayer:test];
+
+    AirCastDiag(@"[selftest] red layer added frame=%@ z=1000",
+                NSStringFromCGRect(test.frame));
+    // Hide idle UI so the test layer is unobstructed, exactly like HLS mode.
+    _scrollView.hidden = YES;
+    _audioOnlyView.hidden = YES;
+    _diagTextView.hidden = YES;
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [test removeFromSuperlayer];
+        _diagTextView.hidden = NO;
+        AirCastDiag(@"[selftest] red layer removed after 8s");
+    });
 }
 
 #pragma mark - UI State Management
@@ -720,6 +816,33 @@
     if (metadata[@"coverart"] && [metadata[@"coverart"] isKindOfClass:[UIImage class]]) {
         _albumArtImageView.image = (UIImage *)metadata[@"coverart"];
     }
+}
+
+- (void)airPlayServerDidStartHLSPlaybackWithPlayerLayer:(AVPlayerLayer *)playerLayer {
+    if (_hlsPlayerLayer == playerLayer) return;
+
+    [_hlsPlayerLayer removeFromSuperlayer];
+    _hlsPlayerLayer = playerLayer;
+    playerLayer.frame = self.view.bounds;
+
+    // Put the video on top of every sublayer (idle UI views are CALayers too and
+    // were added after _displayLayer, so insertSublayer:above: left them covering it).
+    playerLayer.zPosition = 10;
+    [self.view.layer addSublayer:playerLayer];
+    _diagTextView.layer.zPosition = 100;
+    _hudView.layer.zPosition = 50;
+
+    _scrollView.hidden = YES;
+    _audioOnlyView.hidden = YES;
+
+    AirCastDiag(@"[ui] HLS layer added frame=%@ z=%.0f scrollHidden=%@",
+                NSStringFromCGRect(playerLayer.frame), playerLayer.zPosition,
+                _scrollView.hidden ? @"Y" : @"N");
+}
+
+- (void)airPlayServerDidStopHLSPlayback {
+    [_hlsPlayerLayer removeFromSuperlayer];
+    _hlsPlayerLayer = nil;
 }
 
 @end

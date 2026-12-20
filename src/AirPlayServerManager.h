@@ -26,6 +26,8 @@ typedef NS_ENUM(NSInteger, AirPlayReceiveMode) {
 - (void)airPlayServerDidUpdateBitrate:(double)kbps fps:(double)fps;
 - (void)airPlayServerDidUpdateResolution:(CGSize)resolution;
 - (void)airPlayServerDidReceiveMetadata:(NSDictionary<NSString *, id> *)metadata;
+- (void)airPlayServerDidStartHLSPlaybackWithPlayerLayer:(AVPlayerLayer *)playerLayer;
+- (void)airPlayServerDidStopHLSPlayback;
 @end
 
 @interface AirPlayServerManager : NSObject

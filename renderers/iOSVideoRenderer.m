@@ -1,4 +1,5 @@
 #import "iOSVideoRenderer.h"
+#import "../src/AirCastDiag.h"
 
 @interface iOSVideoRenderer () {
     AVSampleBufferDisplayLayer *_displayLayer;
@@ -155,7 +156,14 @@
         }
     }
     
-    if (naluCount == 0) return;
+    if (naluCount == 0) {
+        static int noNaluTick = 0;
+        if (noNaluTick++ % 120 == 0) {
+            AirCastDiag(@"[render] no Annex-B start codes found in buffer len=%zu first2=0x%02x%02x",
+                        length, data[0], data[1]);
+        }
+        return;
+    }
     
     if (naluCount > 0) {
         size_t lastLen = length - naluList[naluCount - 1].start;
@@ -214,6 +222,7 @@
             &self->_formatDesc
         );
         
+        AirCastDiag(@"[render] formatDesc create status=%d sps=%zu pps=%zu", (int)status, self->_spsSize, self->_ppsSize);
         if (status == noErr && self->_formatDesc) {
             CMVideoDimensions dims = CMVideoFormatDescriptionGetDimensions(self->_formatDesc);
             CGSize size = CGSizeMake(dims.width, dims.height);
@@ -226,6 +235,16 @@
     }
     
     if (!self->_formatDesc) {
+        static int noFmtTick = 0;
+        if (noFmtTick++ % 120 == 0) {
+            AirCastDiag(@"[render] DROP frame: no formatDesc (SPS=%@ PPS=%@) nals=%d types=%@",
+                        self->_spsData ? @"Y" : @"N", self->_ppsData ? @"Y" : @"N", naluCount,
+                        ({
+                            NSMutableString *t = [NSMutableString string];
+                            for (int k = 0; k < naluCount && k < 8; k++) [t appendFormat:@"%d,", naluList[k].type];
+                            t;
+                        }));
+        }
         return;
     }
     
