@@ -1,5 +1,4 @@
 #import "AirPlayServerManager.h"
-#import "AirCastDiag.h"
 #import <ifaddrs.h>
 #import <arpa/inet.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -13,9 +12,6 @@
 #include "airplay_video.h"
 
 static AirPlayServerManager *s_sharedManager = nil;
-
-// Forward declaration of UxPlay C log bridge
-static void cb_raop_log(void *cls, int level, const char *msg);
 
 // Forward declarations of C callbacks for raop_callbacks_t
 static void cb_conn_init(void *cls);
@@ -218,10 +214,6 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
         // an AirPlay video /play request -> black screen with 0fps.
         dnssd_set_airplay_features(self->_dnssd, 0, 1);
         dnssd_set_airplay_features(self->_dnssd, 4, 1);
-        uint64_t advFeatures = dnssd_get_airplay_features(self->_dnssd);
-        AirCastDiag(@"[mdns] features=0x%llX video=%llu hls=%llu",
-                    (unsigned long long)advFeatures,
-                    (advFeatures >> 0) & 1ULL, (advFeatures >> 4) & 1ULL);
         
         // 2. Build full RAOP callback table matching UxPlay
         raop_callbacks_t cbs;
@@ -286,11 +278,6 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
             return;
         }
 
-        // Bridge the UxPlay C logger into the on-screen diagnostics so we can see
-        // the RTSP/SETUP/RECORD negotiation when no media arrives.
-        raop_set_log_callback(self->_raop, cb_raop_log, (__bridge void *)self);
-        raop_set_log_level(self->_raop, LOGGER_DEBUG);
-        
         // High resolution 1080p, 60fps, low latency plist config
         raop_set_plist(self->_raop, "width", 1920);
         raop_set_plist(self->_raop, "height", 1080);
@@ -427,14 +414,12 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
 
 - (void)handleConnInit {
     _isConnected = YES;
-    AirCastDiag(@"[conn] conn_init -> mirror state");
     self.state = AirPlayServerStateConnectedMirroring;
 }
 
 - (void)handleConnDestroy {
     // A short-lived HTTP /play connection is torn down right after handing us the
     // HLS URL. Do not treat that as the end of an HLS playback session.
-    AirCastDiag(@"[conn] conn_destroy (hlsPlayer=%@)", self.hlsPlayer ? @"YES" : @"NO");
     _isConnected = NO;
     _connectedClientName = nil;
     _connectedClientModel = nil;
@@ -547,7 +532,6 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
 
 - (void)handleVideoPlayLocation:(nullable NSString *)location startPosition:(float)startPosition {
     NSLog(@"[AirCast] AirPlay video play location=%@ start=%.3f", location, startPosition);
-    AirCastDiag(@"[hls] on_video_play location=%@ start=%.2f", location ?: @"(nil)", startPosition);
     if (location.length == 0) return;
 
     NSURL *url = [NSURL URLWithString:location];
@@ -584,46 +568,6 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
         }
         [player play];
 
-        __weak typeof(self) weakSelf = self;
-        self.hlsTimeObserver = [player addPeriodicTimeObserverForInterval:CMTimeMakeWithSeconds(0.5, 600)
-                                                                    queue:dispatch_get_main_queue()
-                                                               usingBlock:^(CMTime time) {
-            typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) return;
-            AVPlayerItem *current = strongSelf.hlsPlayer.currentItem;
-            static int hlsDiagTick = 0;
-            int tick = hlsDiagTick++;
-            if (current.status == AVPlayerItemStatusFailed) {
-                if (tick % 4 == 0) {
-                    AirCastDiag(@"[hls] FAILED: %@ (code=%ld)", current.error.localizedDescription, (long)current.error.code);
-                }
-            } else if (tick % 8 == 0) {
-                AirCastDiag(@"[hls] tick status=%ld rate=%.2f", (long)current.status, strongSelf.hlsPlayer.rate);
-            }
-        }];
-
-        // Unconditional staged snapshots: periodic observer only fires while the
-        // timeline advances, so a failed/stalled item would otherwise show nothing.
-        NSArray *snapshotDelays = @[@1, @3, @6];
-        for (NSNumber *delayNum in snapshotDelays) {
-            int delaySec = delayNum.intValue;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delaySec * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf || strongSelf.hlsPlayer != player) return;
-                AVPlayerItem *it = player.currentItem;
-                AVPlayerLayer *pl = strongSelf.hlsPlayerLayer;
-                NSString *err = it.error ? it.error.localizedDescription : @"none";
-                BOOL attached = (pl && pl.superlayer != nil);
-                NSString *attachedStr = attached ? @"Y" : @"N";
-                NSString *frameStr = pl ? NSStringFromCGRect(pl.frame) : @"(nil)";
-                AirCastDiag(@"[hls] snap t=%ds status=%ld rate=%.2f ready=%@ attached=%@ frame=%@ err=%@",
-                            delaySec, (long)it.status, player.rate,
-                            (pl && pl.isReadyForDisplay) ? @"Y" : @"N",
-                            attachedStr, frameStr, err);
-            });
-        }
-
         self.state = AirPlayServerStateConnectedMirroring;
         NSLog(@"[AirCast] HLS playback started: %@", url.absoluteString);
     });
@@ -632,7 +576,6 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
 #pragma mark - iOSVideoRendererDelegate
 
 - (void)videoRendererDidUpdateDimensions:(CGSize)size {
-    AirCastDiag(@"[render] dimensions %.0fx%.0f", size.width, size.height);
     if ([_delegate respondsToSelector:@selector(airPlayServerDidUpdateResolution:)]) {
         [_delegate airPlayServerDidUpdateResolution:size];
     }
@@ -645,7 +588,6 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
 }
 
 - (void)videoRendererDidReceiveFirstFrame {
-    AirCastDiag(@"[render] FIRST FRAME enqueued OK");
     self.state = AirPlayServerStateConnectedMirroring;
 }
 
@@ -674,50 +616,6 @@ static NSString *const kAirCastReceiveModeKey = @"AirCastReceiveMode";
 @end
 
 #pragma mark - C Callback Implementations
-
-static void cb_raop_log(void *cls, int level, const char *msg) {
-    if (!msg) return;
-    if (level > LOGGER_DEBUG) return;  // skip raw data dumps (level 8)
-    NSString *text = [NSString stringWithUTF8String:msg];
-    if (text.length == 0) return;
-    // Suppress noisy per-packet NTP / feedback lines that flood the overlay
-    // and push the important [hls] snap lines off screen.
-    if ([text rangeOfString:@"NTP data:"].location != NSNotFound ||
-        [text rangeOfString:@"offset     delay"].location != NSNotFound ||
-        [text rangeOfString:@"root_distance (secs)"].location != NSNotFound ||
-        [text rangeOfString:@"/feedback"].location != NSNotFound ||
-        [text rangeOfString:@"cb_conn_feedback"].location != NSNotFound) {
-        return;
-    }
-    // Generic per-connection socket lines are noise unless they carry a key URL.
-    if ([text rangeOfString:@"http request received on socket"].location != NSNotFound) {
-        BOOL hasKey = ([text rangeOfString:@"/play"].location != NSNotFound ||
-                       [text rangeOfString:@"/info"].location != NSNotFound ||
-                       [text rangeOfString:@"SETUP"].location != NSNotFound ||
-                       [text rangeOfString:@"RECORD"].location != NSNotFound);
-        if (!hasKey) return;
-    }
-    // INFO and above: always show (request routing, errors, play/info decisions).
-    BOOL interesting = (level <= LOGGER_INFO);
-    if (!interesting) {
-        static NSArray<NSString *> *keywords = nil;
-        static dispatch_once_t onceToken;
-        dispatch_once(&onceToken, ^{
-            keywords = @[@"Handling request", @"SETUP", @"RECORD", @"FLUSH", @"TEARDOWN",
-                         @"ignoring", @"reject", @"Unhandled", @"Content-Location",
-                         @"playback-info", @"/info", @"/play", @"Video", @"video",
-                         @"FairPlay", @"fairplay", @"auth", @"Auth", @"timeout",
-                         @"type = ", @"Mirroring", @"mirroring", @"unknown type",
-                         @"starting", @"dataPort", @"timing_rport", @"stream"];
-        });
-        for (NSString *k in keywords) {
-            if ([text rangeOfString:k].location != NSNotFound) { interesting = YES; break; }
-        }
-    }
-    if (!interesting) return;
-    if (text.length > 200) text = [[text substringToIndex:200] stringByAppendingString:@"…"];
-    AirCastDiag(@"[c] %@", text);
-}
 
 static void cb_conn_init(void *cls) {
     AirPlayServerManager *mgr = (__bridge AirPlayServerManager *)cls;
@@ -748,14 +646,6 @@ static void cb_audio_process(void *cls, raop_ntp_t *ntp, audio_decode_struct *da
 
 static void cb_video_process(void *cls, raop_ntp_t *ntp, video_decode_struct *data) {
     AirPlayServerManager *mgr = (__bridge AirPlayServerManager *)cls;
-    if (data && data->data_len > 0) {
-        static int diagCounter = 0;
-        if (diagCounter++ % 120 == 0) {
-            unsigned char first = data->data[0];
-            AirCastDiag(@"[video] NALU pkt len=%d nals=%d first=0x%02x h265=%@ (pkts=%d)",
-                        data->data_len, data->nal_count, first, data->is_h265 ? @"Y" : @"N", diagCounter);
-        }
-    }
     if (mgr.videoRenderer && data && data->data_len > 0) {
         uint64_t ts = data->ntp_time_remote ? data->ntp_time_remote : data->ntp_time_local;
         [mgr.videoRenderer processNALUData:data->data length:data->data_len ntpTime:ts hasMoreFrames:data->has_more_frames];
@@ -847,7 +737,6 @@ static void cb_video_report_size(void *cls, float *width_source, float *height_s
 }
 
 static void cb_mirror_video_running(void *cls, bool is_running) {
-    AirCastDiag(@"[mirror] video running=%@", is_running ? @"YES" : @"NO");
     if (is_running) {
         dispatch_async(dispatch_get_main_queue(), ^{
             AirPlayServerManager *mgr = (__bridge AirPlayServerManager *)cls;
@@ -919,7 +808,6 @@ static void cb_on_video_acquire_playback_info(void *cls, playback_info_t *playba
         playback_video->position = -1.0;
         playback_video->rate = 0.0f;
         playback_video->ready_to_play = true;
-        AirCastDiag(@"[hls] playback-info -> IDLE (no active player), invite /play");
         return;
     }
     playback_video->ready_to_play = true;
@@ -927,7 +815,6 @@ static void cb_on_video_acquire_playback_info(void *cls, playback_info_t *playba
     playback_video->rate = 1.0f;
     playback_video->position = 0.0;
     playback_video->duration = 1000.0;
-    AirCastDiag(@"[hls] playback-info -> PLAYING");
 }
 
 static float cb_on_video_playlist_remove(void *cls) {
